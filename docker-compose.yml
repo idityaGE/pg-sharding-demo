@@ -1,0 +1,145 @@
+services:
+  shard1-primary:
+    image: postgres:16
+    container_name: shard1-primary
+    environment:
+      POSTGRES_DB: app
+      POSTGRES_USER: app_user
+      POSTGRES_PASSWORD: app_pass
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app_user -d app"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - shard1_primary_data:/var/lib/postgresql/data
+      - ./docker/postgres-primary/init.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
+      - ./docker/postgres-primary/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - max_wal_senders=10
+      - -c
+      - max_replication_slots=10
+      - -c
+      - hot_standby=on
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
+
+  shard1-replica:
+    image: postgres:16
+    container_name: shard1-replica
+    environment:
+      POSTGRES_DB: app
+      POSTGRES_USER: app_user
+      POSTGRES_PASSWORD: app_pass
+      PRIMARY_HOST: shard1-primary
+      PRIMARY_PORT: "5432"
+      REPLICATION_USER: repl_user
+      REPLICATION_PASSWORD: repl_pass
+    depends_on:
+      shard1-primary:
+        condition: service_healthy
+    ports:
+      - "5434:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app_user -d app"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - shard1_replica_data:/var/lib/postgresql/data
+      - ./docker/postgres-replica/entrypoint.sh:/usr/local/bin/replica-entrypoint.sh:ro
+    entrypoint: ["/usr/local/bin/replica-entrypoint.sh"]
+
+  shard2-primary:
+    image: postgres:16
+    container_name: shard2-primary
+    environment:
+      POSTGRES_DB: app
+      POSTGRES_USER: app_user
+      POSTGRES_PASSWORD: app_pass
+    ports:
+      - "5435:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app_user -d app"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - shard2_primary_data:/var/lib/postgresql/data
+      - ./docker/postgres-primary/init.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
+      - ./docker/postgres-primary/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - max_wal_senders=10
+      - -c
+      - max_replication_slots=10
+      - -c
+      - hot_standby=on
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
+
+  shard2-replica:
+    image: postgres:16
+    container_name: shard2-replica
+    environment:
+      POSTGRES_DB: app
+      POSTGRES_USER: app_user
+      POSTGRES_PASSWORD: app_pass
+      PRIMARY_HOST: shard2-primary
+      PRIMARY_PORT: "5432"
+      REPLICATION_USER: repl_user
+      REPLICATION_PASSWORD: repl_pass
+    depends_on:
+      shard2-primary:
+        condition: service_healthy
+    ports:
+      - "5436:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app_user -d app"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - shard2_replica_data:/var/lib/postgresql/data
+      - ./docker/postgres-replica/entrypoint.sh:/usr/local/bin/replica-entrypoint.sh:ro
+    entrypoint: ["/usr/local/bin/replica-entrypoint.sh"]
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sharding-api
+    environment:
+      PORT: "8080"
+      SHARD_COUNT: "2"
+      SHARD_0_WRITE_DSN: postgres://app_user:app_pass@shard1-primary:5432/app?sslmode=disable
+      SHARD_0_READ_DSN: postgres://app_user:app_pass@shard1-replica:5432/app?sslmode=disable
+      SHARD_1_WRITE_DSN: postgres://app_user:app_pass@shard2-primary:5432/app?sslmode=disable
+      SHARD_1_READ_DSN: postgres://app_user:app_pass@shard2-replica:5432/app?sslmode=disable
+    depends_on:
+      shard1-primary:
+        condition: service_healthy
+      shard1-replica:
+        condition: service_healthy
+      shard2-primary:
+        condition: service_healthy
+      shard2-replica:
+        condition: service_healthy
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+
+volumes:
+  shard1_primary_data:
+  shard1_replica_data:
+  shard2_primary_data:
+  shard2_replica_data:
